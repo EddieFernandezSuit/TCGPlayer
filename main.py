@@ -106,11 +106,18 @@ def proccess_new_cards_magic_sorter():
 
 def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tcg_web=None):
     ANALYSIS_FILE_PATH = PROJECT_DIRECTORY + "data/analysis_data.csv"
+    step_start = [time.perf_counter()]
+    def step_done(label):
+        now = time.perf_counter()
+        print(f'[{label}: {now - step_start[0]:.0f}s]')
+        step_start[0] = now
+
     if tcg_web is None:
         tcg_web = Tcg_web(email=email)
 
     if type == 'normal':
         number_of_orders = tcg_web.download_files_normal(download_pricing=download_pricing)
+        step_done('TCGplayer login + downloads')
         time.sleep(1)
 
         DF = pd.read_csv(ANALYSIS_FILE_PATH)
@@ -139,6 +146,7 @@ def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tc
         PULLSHEET_PATH = get_file_matching_prefix(DOWNLOADS_DIRECTORY, PULLSHEET_PREFIX)
         PACKING_SLIP_PATH = get_file_matching_prefix(DOWNLOADS_DIRECTORY, PACKING_SLIP_PREFIX)
         print_from_csv(SHIPPING_PATH)
+        step_done('envelopes')
     else:
         tcg_web.download_files_direct()
         pullsheet_prefix = 'R2024'
@@ -198,6 +206,7 @@ def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tc
         
     inventory_df.to_csv(INVENTORY_FILEPATH, index=False)
     sales_df.to_csv(SALES_FILEPATH, index=False)
+    step_done('inventory + sales update')
 
     for path in [PULLSHEET_PATH]:
         os.remove(path)
@@ -209,6 +218,7 @@ def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tc
         except Exception as error:
             print(f'Could not resolve TCGplayer product links: {error}')
         # Each pick-list line says which numbered order slot(s) the card drops into.
+        step_done('packing slip + product ids')
         all_cards(orders)
 
         total_cards = 0
@@ -230,6 +240,7 @@ def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tc
             except EOFError:
                 break
 
+        step_done('order review (you)')
         webbrowser.open(PACKING_SLIP_PATH)
         time.sleep(5)
         os.remove(PACKING_SLIP_PATH)
@@ -237,6 +248,7 @@ def process_sales(type='normal', download_pricing=True, email:str='', tcg_web:Tc
             
 
     schedule_pickup()
+    step_done('pickup')
 
 def fix_collumns(file_path=None, pullsheet_df = None):
     if file_path:

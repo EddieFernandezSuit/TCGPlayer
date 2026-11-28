@@ -244,6 +244,39 @@ class ProductIdResolver:
         self._cache = None
         self._memo = {}
         self._search_failed = False
+        self._prefetched = {}
+
+    def _prefetch(self, cards, workers=8):
+        """Run the first search for every uncached card in parallel.
+
+        Lookups take ~1s each, so a batch of new cards went from ~50s to a few
+        seconds. Fallback (set, name) splits still search one at a time.
+        """
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        self._load_cache()
+        todo = {}
+        for card in cards:
+            if _normalize_product_id(card.product_id or card.tcgplayer_id):
+                continue
+            key = self._key_for(card.set_name, card.name, card.number, card.rarity)
+            if key in self._memo or self._cache.get(key) or key in todo:
+                continue
+            todo[key] = copy.copy(card)
+        if len(todo) < 2:
+            return
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(self._search_func, card): key for key, card in todo.items()}
+            for future in as_completed(futures):
+                try:
+                    self._prefetched[futures[future]] = future.result()
+                except Exception:
+                    # Same as the sequential path: one failure (offline, rate limit)
+                    # stops further searching instead of waiting on every card.
+                    self._search_failed = True
+                    for other in futures:
+                        other.cancel()
 
     def _key_for(self, set_name, name, number, rarity):
         return (
@@ -417,7 +450,10 @@ class ProductIdResolver:
                     candidate = copy.copy(card)
                     candidate.set_name = set_name
                     candidate.name = name
-                    if self._search_failed:
+                    prefetched = self._prefetched.pop(key, None)
+                    if prefetched is not None:
+                        results = prefetched
+                    elif self._search_failed:
                         results = []
                     else:
                         try:
@@ -441,6 +477,8 @@ class ProductIdResolver:
         return None
 
     def resolve_cards(self, cards):
+        cards = list(cards)
+        self._prefetch(cards)
         resolved = 0
         for card in cards:
             product_id = self.resolve_card(card)

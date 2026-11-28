@@ -103,11 +103,18 @@ class Tcg_web(NewAutoWeb):
         # NUMBER_OF_ORDERS_XPATH = '/div/header/div/div/nav/ul/li[4]/a/span[2]'
         # tcg_web = Tcg_web(email=email)
         tcg_web = self
-        time.sleep(10)
-        shadow_element = tcg_web.find("sellerportal-navigation-app-container", By.ID)
-        shadow_root = shadow_element.shadow_root
-        number_of_orders = shadow_root.find_element(By.CSS_SELECTOR, NUMBER_OF_ORDERS_XPATH).text
-        number_of_orders = int(number_of_orders)
+        # Wait only until the order-count badge shows a number (used to be a flat 10s sleep).
+        number_of_orders = None
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                shadow_root = tcg_web.find_element(By.ID, "sellerportal-navigation-app-container").shadow_root
+                number_of_orders = int(shadow_root.find_element(By.CSS_SELECTOR, NUMBER_OF_ORDERS_XPATH).text)
+                break
+            except Exception:
+                time.sleep(0.5)
+        if number_of_orders is None:
+            number_of_orders = int(input('Could not read number of orders. Enter it: '))
         print('Number of Orders: ', number_of_orders)
 
         if download_pricing:
