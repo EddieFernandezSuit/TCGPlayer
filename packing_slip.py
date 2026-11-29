@@ -512,7 +512,45 @@ def get_between(text, before_string, after_string):
     return between_text
 
 
-def get_orders_from_pdf(filepath):
+KNOWN_SET_FILES = [os.path.join(BASE_DIR, 'data', name)
+                   for name in ('set_order.csv', 'inventory.csv', 'sales.csv')]
+
+
+def load_known_sets(paths=KNOWN_SET_FILES):
+    """Every set name seen in the set order, inventory and sales files (normalized)."""
+    known = set()
+    for path in paths:
+        try:
+            with open(path, newline='', encoding='utf-8-sig') as fp:
+                for row in csv.DictReader(fp):
+                    for column in ('Set', 'Set Name'):
+                        name = _normalize_text(row.get(column))
+                        if name and name != 'nan':
+                            known.add(name)
+        except (OSError, UnicodeDecodeError, csv.Error):
+            continue
+    return known
+
+
+def split_set_and_name(text, known_sets):
+    """Split "Set: Card ..." at the right colon.
+
+    Uses the longest prefix that is a known set, so "Ice Age: Circle of
+    Protection: Blue" -> ("Ice Age", " Circle of Protection: Blue") and
+    "Art Series: Kaldheim: Birgi" -> ("Art Series: Kaldheim", " Birgi").
+    Falls back to the last colon (the old behavior) when no prefix is known.
+    """
+    colons = [index for index, char in enumerate(text) if char == ':']
+    for index in reversed(colons):
+        if _normalize_text(text[:index]) in known_sets:
+            return text[:index], text[index + 1:]
+    set_name, rest = text.rsplit(':', maxsplit=1)
+    return set_name, rest
+
+
+def get_orders_from_pdf(filepath, known_sets=None):
+    if known_sets is None:
+        known_sets = load_known_sets()
     orders = []
     reader = PdfReader(filepath)
     for page in reader.pages:
@@ -536,9 +574,10 @@ def get_orders_from_pdf(filepath):
                     description = raw_card.split('#', maxsplit=1)[0]
                     description = re.sub(r'\s*-\s*$', '', description)
                     description = re.sub(r'\s+', ' ', description).strip()
-                # Set names can contain colons (e.g. "SV: Black Bolt"), so split on
-                # the last colon to keep the full set name and only the card name.
-                set_name, raw_card = raw_card.rsplit(':',maxsplit=1)
+                # Both set names ("SV: Black Bolt") and card names ("Circle of
+                # Protection: Blue") can contain colons; split_set_and_name picks
+                # the colon where the text before it is a known set.
+                set_name, raw_card = split_set_and_name(raw_card, known_sets)
                 raw_card = raw_card.split('#', maxsplit=1)
                 if len(raw_card) == 1:
                     raw_card = raw_card[0]
