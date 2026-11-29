@@ -480,3 +480,30 @@ def test_pick_list_marks_line_where_order_is_complete(capsys):
 
     orders[1].print_order()
     assert 'complete' not in capsys.readouterr().out
+
+
+KNOWN = {'ice age', 'art series kaldheim', 'kaldheim', 'commander legends',
+         'commander legends battle for baldur s gate'}
+
+
+@pytest.mark.parametrize('text, expected_set, expected_rest', [
+    ('Ice Age: Circle of Protection: Blue - Lightly Played', 'Ice Age', ' Circle of Protection: Blue - Lightly Played'),
+    ('Art Series: Kaldheim: Birgi, God of Storytelling', 'Art Series: Kaldheim', ' Birgi, God of Storytelling'),
+    ("Commander Legends: Battle for Baldur's Gate: Card", "Commander Legends: Battle for Baldur's Gate", ' Card'),
+    ('Kaldheim: Goldspan Dragon', 'Kaldheim', ' Goldspan Dragon'),
+    # Unknown set: keep the old last-colon split.
+    ('Brand New: Set: Card', 'Brand New: Set', ' Card'),
+])
+def test_split_set_and_name(text, expected_set, expected_rest):
+    assert packing_slip.split_set_and_name(text, KNOWN) == (expected_set, expected_rest)
+
+
+def test_load_known_sets_reads_set_columns(tmp_path):
+    a = tmp_path / 'a.csv'
+    a.write_text('Set,Order\nIce Age,1\n', encoding='utf-8')
+    b = tmp_path / 'b.csv'
+    b.write_text('Set Name,Name\nArt Series: Kaldheim,Birgi\n,Blank\n', encoding='utf-8')
+
+    known = packing_slip.load_known_sets([str(a), str(b), str(tmp_path / 'missing.csv')])
+
+    assert known == {'ice age', 'art series kaldheim'}
