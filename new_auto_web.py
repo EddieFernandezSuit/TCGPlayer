@@ -8,8 +8,17 @@ import json
 import urllib.request
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.common.by import By
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    ElementNotInteractableException,
+    StaleElementReferenceException,
+)
 # from varnam import nameof
 import time
+
+
+def type_name(error):
+    return type(error).__name__ if error else 'Error'
 # example
 # commands = [
 #     ['go', BECU_URL],
@@ -60,14 +69,34 @@ class NewAutoWeb(webdriver.Chrome):
     def finds(self, identifier, type=By.XPATH):
         return WebDriverWait(self, self.wait_time).until(EC.presence_of_all_elements_located((type, identifier)))
     
-    def click(self, identifier="", type=By.XPATH):
-        try:
-            WebDriverWait(self, self.wait_time).until(EC.element_to_be_clickable((type, identifier))).click()
-            self.sleep(1)
-        except Exception as e:
-            print(f"Couldn't click {identifier}: {e}")
-            # print(nameof())
-            input('Click on the element the press enter when ready')
+    def click(self, identifier="", type=By.XPATH, attempts=4):
+        """Click an element, retrying before asking for a manual click.
+
+        Pages that re-render (TCGplayer's orders table) make the element stale, and
+        animating widgets (USPS date picker) cover it for a moment, so re-find it
+        and retry; if something still covers it, fall back to a JavaScript click.
+        """
+        last_error = None
+        for attempt in range(attempts):
+            try:
+                element = WebDriverWait(self, self.wait_time).until(EC.element_to_be_clickable((type, identifier)))
+                self.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                try:
+                    element.click()
+                except ElementClickInterceptedException:
+                    if attempt < attempts - 1:
+                        raise
+                    self.execute_script("arguments[0].click();", element)
+                self.sleep(1)
+                return
+            except (StaleElementReferenceException, ElementClickInterceptedException) as e:
+                last_error = e
+                time.sleep(1)
+            except Exception as e:
+                last_error = e
+                break
+        print(f"Couldn't click {identifier}: {type_name(last_error)}: {str(last_error).splitlines()[0] if str(last_error) else ''}")
+        input('Click on the element then press Enter when ready')
     
     def go(self, url):
         self.get(url)
@@ -76,9 +105,23 @@ class NewAutoWeb(webdriver.Chrome):
             for xpath in xpaths:
                 self.click(xpath)
     
-    def fill(self, identifier, input_string, type=By.XPATH):
-        # self.sleep(1)
-        self.find(identifier, type).send_keys(input_string)
+    def fill(self, identifier, input_string, type=By.XPATH, attempts=4):
+        """Type into a field once it is visible and enabled, retrying before asking."""
+        last_error = None
+        for _ in range(attempts):
+            try:
+                element = WebDriverWait(self, self.wait_time).until(EC.element_to_be_clickable((type, identifier)))
+                self.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.send_keys(input_string)
+                return
+            except (StaleElementReferenceException, ElementNotInteractableException) as e:
+                last_error = e
+                time.sleep(1)
+            except Exception as e:
+                last_error = e
+                break
+        print(f"Couldn't fill {identifier}: {type_name(last_error)}: {str(last_error).splitlines()[0] if str(last_error) else ''}")
+        input('Fill in that field yourself, then press Enter')
 
     def select(self, identifier, value, i_type=By.XPATH):
         dropdown_menu = self.find(identifier, type=i_type)
